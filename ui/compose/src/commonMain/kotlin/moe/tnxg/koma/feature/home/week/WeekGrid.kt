@@ -35,18 +35,20 @@ private val AxisWidth = 30.dp
 
 @Composable
 internal fun WeekDayHeader(days: List<WeekDay>, selected: LocalDate, today: LocalDate,
-    week: Int, onWeek: () -> Unit, onDay: (LocalDate) -> Unit) {
+    week: Int?, assessmentCounts: Map<LocalDate, Int>, onWeek: () -> Unit, onDay: (LocalDate) -> Unit) {
     val c = KomaTheme.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(Modifier.width(AxisWidth).height(40.dp).dockPress(onClick = onWeek), contentAlignment = Alignment.Center) {
-            KomaText("$week 周", size = 10, color = c.ink4, weight = FontWeight.SemiBold)
+            KomaText(week?.let { "$it 周" } ?: "考核", size = 10, color = c.ink4, weight = FontWeight.SemiBold)
         }
         days.forEach { day ->
             val active = day.date == selected
             val isToday = day.date == today
+            val assessments = assessmentCounts[day.date] ?: 0
             Column(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(8.dp))
                 .background(if (active) c.accentSoft else Color.Transparent)
-                .semantics { contentDescription = "${formatMonthDay(day.date)}，周${weekdayLabel(day.date)}，查看当天课程" }
+                .semantics { contentDescription = "${formatMonthDay(day.date)}，周${weekdayLabel(day.date)}" +
+                    (if (assessments > 0) "，$assessments 场考核" else "") + "，查看当天安排" }
                 .dockPress { onDay(day.date) }.padding(vertical = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 KomaText("周${weekdayLabel(day.date)}", size = 10, lineHeight = 1.2f, weight = FontWeight.SemiBold,
@@ -54,17 +56,19 @@ internal fun WeekDayHeader(days: List<WeekDay>, selected: LocalDate, today: Loca
                 KomaText("${day.date.month.number}/${day.date.day}", Modifier.padding(top = 2.dp),
                     size = 8.5f, lineHeight = 1.2f, weight = FontWeight.Medium,
                     color = if (active || isToday) c.accent else c.ink4)
-                if (isToday) Box(Modifier.padding(top = 2.dp).width(18.dp).height(2.dp).background(c.accent.copy(alpha = .35f)))
+                if (assessments > 0) {
+                    KomaText(if (assessments == 1) "考核" else "考核 $assessments",
+                        size = 8, lineHeight = 1f, weight = FontWeight.Bold, color = lerp(c.ink, c.danger, .64f))
+                } else if (isToday) Box(Modifier.padding(top = 2.dp).width(18.dp).height(2.dp).background(c.accent.copy(alpha = .35f)))
             }
         }
     }
 }
 
 @Composable
-internal fun WeekGrid(schedule: WeekSchedule, timeGrid: List<TimeSlot>, today: LocalDate, minutes: Int,
+internal fun WeekGrid(schedule: WeekSchedule, timeGrid: List<TimeSlot>, today: LocalDate, minutes: Int, showWeekend: Boolean,
     modifier: Modifier = Modifier, onCourse: (LocalDate, List<Course>) -> Unit) {
     val c = KomaTheme.colors
-    val prefs = LocalAppPreferences.current
     val slots = remember(timeGrid) { timeGrid.associateBy(TimeSlot::index) }
     val now = remember(timeGrid, minutes) { weekTimePosition(timeGrid, minutes) }
     BoxWithConstraints(modifier) {
@@ -87,7 +91,7 @@ internal fun WeekGrid(schedule: WeekSchedule, timeGrid: List<TimeSlot>, today: L
                     }
                 }
             }
-            schedule.days.take(if(prefs.showWeekend)7 else 5).forEach { day ->
+            schedule.days.take(if(showWeekend)7 else 5).forEach { day ->
                 Box(Modifier.weight(1f).height(gridHeight)) {
                     day.groups.forEach { group ->
                         WeekGridCard(group, day.date, today, slots, minutes, rowHeight, compact, schedule.week,

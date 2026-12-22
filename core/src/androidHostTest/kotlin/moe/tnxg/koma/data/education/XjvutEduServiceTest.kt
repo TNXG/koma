@@ -1,6 +1,17 @@
 package moe.tnxg.koma.data.education
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import moe.tnxg.koma.domain.calendar.addDays
+import moe.tnxg.koma.domain.calendar.mondayOf
+import moe.tnxg.koma.domain.calendar.today
+import moe.tnxg.koma.domain.timeline.DayBlock
+import moe.tnxg.koma.domain.timeline.buildTimeline
 import moe.tnxg.koma.data.education.http.CookieVault
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -33,6 +44,47 @@ class XjvutEduServiceTest {
         service.logout()
         assertIs<LoginPreparation.Form>(service.prepare())
     }
+    @Test fun examImportKeepsRealTimesAndDaysAfterTeachingEnds() = runBlocking<Unit> {
+        val service = EducationFixture().service()
+        service.prepare()
+        assertTrue(service.login("student", "pw123", "24").ok)
+        val snapshot = service.importTimetable()
+        val stored = Json.encodeToJsonElement(snapshot).jsonObject
+        val assessments = assertNotNull(stored["assessments"]).jsonArray
+        assertEquals(listOf("高等数学", "工程实践"), assessments.map { it.jsonObject.getValue("courseName").jsonPrimitive.content })
+        assertEquals("825", assessments.last().jsonObject.getValue("start").jsonPrimitive.content)
+        assertFalse("xh" in assessments.first().jsonObject)
+        val blocks = buildTimeline(snapshot, "2025-09-01", LocalDate(2025, 9, 16), 0)
+        val examDay = blocks.filterIsInstance<DayBlock>().single { it.date == LocalDate(2025, 9, 16) }
+        assertTrue(examDay.courses.isEmpty())
+        assertEquals(1, examDay.stops.size)
+    }
+
+    @Test fun examOnlyTermImportsEvenWhenEveryTeachingWeekIsEmpty() = runBlocking<Unit> {
+        val fixture = EducationFixture().apply { emptyCourses = true }
+        val service = fixture.service()
+        service.prepare()
+        assertTrue(service.login("student", "pw123", "24").ok)
+
+        val snapshot = service.importTimetable()
+        assertTrue(snapshot.courses.isEmpty())
+        assertEquals(listOf("高等数学", "工程实践"), snapshot.assessments?.map { it.courseName })
+    }
+
+    @Test fun futureDefaultSemesterDoesNotReplaceTheCurrentExamSchedule() = runBlocking<Unit> {
+        val service = EducationFixture().apply {
+            nextTermSelected = true
+            emptyCourses = true
+        }.service()
+        service.prepare()
+        assertTrue(service.login("student", "pw123", "24").ok)
+
+        val snapshot = service.importTimetable()
+        assertEquals("3", snapshot.term.xqm)
+        assertEquals("2025-09-01", snapshot.semester.startDate)
+        assertEquals(listOf("高等数学", "工程实践"), snapshot.assessments?.map { it.courseName })
+    }
+
     @Test fun captchaFailureCanRefreshAndRetryWithoutStartingLoginAgain() = runBlocking<Unit> {
         for (status in listOf(200, 401)) {
             val fixture = EducationFixture().apply { captchaFailureStatus = status }
@@ -106,6 +158,8 @@ class XjvutEduServiceTest {
 /** External HTTP boundary only: all parsing, encryption, snapshot and vault behavior remains production code. */
 private class EducationFixture(private val vault: CookieVault = CookieVault(null)) {
     var invalidWeeks = false
+    var emptyCourses = false
+    var nextTermSelected = false
     var parallelWeeks = false
     var encryptedPassword: String? = null
     var prepareStatus: Int? = null
@@ -129,7 +183,7 @@ private class EducationFixture(private val vault: CookieVault = CookieVault(null
                     ""
                 }
                 request.url.encodedPath.endsWith("xskbcxMobile_cxXskbcxIndex.html") ->
-                    "<input id='xnm_hide' value='2025'><input id='xqm_hide' value='3'>"
+                    "<input id='xnm_hide' value='2025'><input id='xqm_hide' value='${if (nextTermSelected) "12" else "3"}'>"
                 request.url.encodedPath == "/cas/login" && request.method == "POST" -> {
                     val reject = loginStatus
                     if (reject != null) {
@@ -166,19 +220,37 @@ private class EducationFixture(private val vault: CookieVault = CookieVault(null
                 request.url.encodedPath == "/cas/v1/getPubKey" -> """{"modulus":"${"f".repeat(128)}","exponent":"10001"}"""
                 request.url.encodedPath == "/cas/getKaptchaStatus" -> "true"
                 request.url.encodedPath == "/cas/kaptcha" -> "image-data"
-                request.url.encodedPath.endsWith("cxZc.html") -> if (invalidWeeks) "[]" else
-                    """[{"zs":1,"rq":"2025-09-01/2025-09-07"},{"zs":2,"rq":"2025-09-08/2025-09-14"}]"""
+                request.url.encodedPath.endsWith("cxZc.html") -> when {
+                    invalidWeeks -> "[]"
+                    nextTermSelected && field("xqm") == "12" -> {
+                        val first = addDays(mondayOf(today()), 7)
+                        """[{"zs":1,"rq":"$first/${addDays(first, 6)}"}]"""
+                    }
+                    else -> """[{"zs":1,"rq":"2025-09-01/2025-09-07"},{"zs":2,"rq":"2025-09-08/2025-09-14"}]"""
+                }
                 request.url.encodedPath.endsWith("cxXsKb.html") -> {
                     if (parallelWeeks) {
                         weekArrivals.countDown()
                         if (!weekArrivals.await(5, java.util.concurrent.TimeUnit.SECONDS))
                             throw java.io.IOException("周课表请求没有并发")
                     }
-                    assertEquals("2025", field("xnm")); assertEquals("3", field("xqm"))
+                    assertEquals("2025", field("xnm"))
+                    if (nextTermSelected) assertTrue(field("xqm") in listOf("3", "12")) else assertEquals("3", field("xqm"))
                     assertTrue(field("zs") in listOf("1", "2")); assertEquals("1", field("kblx")); assertEquals("app", field("doType"))
-                    """{"xsxx":{"XM":"测试同学"},"kbList":[{"kcmc":"高等数学","xqj":"1","jcs":"0304","zcd":"1"}]}"""
+                    if (emptyCourses) """{"xsxx":{"XM":"测试同学"},"kbList":[]}"""
+                    else """{"xsxx":{"XM":"测试同学"},"kbList":[{"kcmc":"高等数学","xqj":"1","jcs":"0304","zcd":"1"}]}"""
                 }
                 request.url.encodedPath.endsWith("cxRjc.html") -> """[{"qssj":"10:00 - 10:45"}]"""
+                request.url.encodedPath.endsWith("kscx_cxXsksxxIndex.html") -> {
+                    assertEquals("query", request.url.queryParameter("doType"))
+                    assertEquals("N358105", request.url.queryParameter("gnmkdm"))
+                    assertEquals("2025", field("xnm"))
+                    if (nextTermSelected && field("xqm") == "12") """{"totalPage":0,"totalCount":0,"items":[]}"""
+                    else if (field("queryModel.currentPage") == "1")
+                        """{"totalPage":2,"totalCount":2,"items":[{"kcmc":"高等数学","ksmc":"期末考试","khfs":"考试","kssj":"2025-09-08(09:00-11:00)","cdmc":"教学楼 302","cdxqmc":"东校区","xh":"test-only"}]}"""
+                    else
+                        """{"totalPage":2,"totalCount":2,"items":[{"kcmc":"工程实践","khfs":"考查","kssj":"2025-09-16(13:45-15:00)"}]}"""
+                }
                 else -> error("Unexpected request: ${request.url}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (location == null) status else 302)

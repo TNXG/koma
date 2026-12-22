@@ -64,8 +64,10 @@ fun HomeScreen(snapshot:TimetableSnapshot,startDate:String,store:PreferenceStore
     var minutes by remember { mutableStateOf(nowMinutes()) }
     LaunchedEffect(Unit) { while(true) { delay(30_000);todayDate=today();minutes=nowMinutes() } }
     val termStart=remember(startDate){LocalDate.parse(startDate)}
-    val termEnd=remember(termStart,snapshot.semester.totalWeeks){addDays(termStart,snapshot.semester.totalWeeks*7-1)}
-    fun clamp(date:LocalDate)=date.coerceIn(termStart,termEnd)
+    val weeks=remember(snapshot,startDate){scheduleWeeks(snapshot,startDate)}
+    val scheduleStart=remember(termStart,weeks){addDays(termStart,(weeks.first-1)*7)}
+    val scheduleEnd=remember(termStart,weeks){addDays(termStart,weeks.last*7-1)}
+    fun clamp(date:LocalDate)=date.coerceIn(scheduleStart,scheduleEnd)
     var selected by remember(snapshot,startDate){mutableStateOf(clamp(todayDate))}
     val prefs=store.value
     var weekly by rememberSaveable { mutableStateOf(prefs.defaultHome==HomeDestination.Week) }
@@ -90,7 +92,7 @@ fun HomeScreen(snapshot:TimetableSnapshot,startDate:String,store:PreferenceStore
     val blocks=remember(snapshot,startDate,todayDate,minutes){buildTimeline(snapshot,startDate,todayDate,minutes)}
     val anchors=remember(blocks){blockAnchors(blocks)}
     val counts=remember(blocks){countCoursesByDay(blocks)}
-    val days=remember(termStart,termEnd){List(daysBetween(termStart,termEnd)+1){addDays(termStart,it)}}
+    val days=remember(scheduleStart,scheduleEnd){List(daysBetween(scheduleStart,scheduleEnd)+1){addDays(scheduleStart,it)}}
     val initialIndex=remember(snapshot,startDate) {
         val anchor=anchors[selected.toString()]?:selected.toString()
         blocks.indexOfFirst { it !is WeekBlock && it.anchor==anchor }.coerceAtLeast(0)

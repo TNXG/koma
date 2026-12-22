@@ -52,11 +52,11 @@ internal fun FreeDays(block: FreeBlock) {
 }
 
 @Composable
-internal fun WeekDivider(week: Int) {
+internal fun WeekDivider(label: String) {
     val c=KomaTheme.colors
     Row(Modifier.fillMaxWidth().padding(top=4.dp,bottom=28.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.weight(1f).height(1.dp).background(c.line))
-        KomaText("第 $week 周",size=11,weight=FontWeight.SemiBold,color=c.ink5)
+        KomaText(label,size=11,weight=FontWeight.SemiBold,color=c.ink5)
         Box(Modifier.weight(1f).height(1.dp).background(c.line))
     }
 }

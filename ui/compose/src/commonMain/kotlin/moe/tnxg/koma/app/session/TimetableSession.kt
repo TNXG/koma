@@ -55,7 +55,8 @@ class TimetableSession(private val platform: PlatformServices) {
                 if (sameSchool) previous.timeGrid.orEmpty().ifEmpty { DEFAULT_TIME_GRID } else DEFAULT_TIME_GRID
             }
         }
-        save(synchronizeCourses(target, next.copy(timeGrid = grid)))
+        val assessments = next.assessments ?: target?.snapshot?.assessments
+        save(synchronizeCourses(target, next.copy(timeGrid = grid, assessments = assessments)))
         if (!sameTerm) {
             platform.writeSetting(TimetableSettings.START_DATE, null)
             startDate = ""

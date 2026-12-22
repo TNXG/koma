@@ -7,13 +7,14 @@ import moe.tnxg.koma.domain.model.Course
 import moe.tnxg.koma.domain.model.TimeSlot
 import moe.tnxg.koma.domain.model.TimetableSnapshot
 import moe.tnxg.koma.domain.model.courseHeldOnWeek
+import moe.tnxg.koma.domain.timeline.scheduleWeeks
 
 data class WeekCourseGroup(val startPeriod: Int, val endPeriod: Int, val courses: List<Course>)
 data class WeekDay(val date: LocalDate, val groups: List<WeekCourseGroup>)
 data class WeekSchedule(val week: Int, val days: List<WeekDay>, val periodCount: Int)
 
 fun buildWeekSchedule(snapshot: TimetableSnapshot, startDate: String, week: Int): WeekSchedule {
-    val boundedWeek = week.coerceIn(1, snapshot.semester.totalWeeks.coerceAtLeast(1))
+    val boundedWeek = week.coerceIn(scheduleWeeks(snapshot, startDate))
     val monday = addDays(mondayOf(LocalDate.parse(startDate)), (boundedWeek - 1) * 7)
     val active = snapshot.courses.filter { courseHeldOnWeek(it, boundedWeek) }.groupBy(Course::weekday)
     val days = (1..7).map { weekday ->

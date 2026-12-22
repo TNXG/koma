@@ -17,8 +17,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.number
+import androidx.compose.ui.graphics.lerp
 import kotlinx.datetime.plus
 import moe.tnxg.koma.domain.calendar.*
+import moe.tnxg.koma.domain.timeline.scheduleWeeks
 import moe.tnxg.koma.domain.model.*
 import moe.tnxg.koma.domain.visual.courseVisual
 import moe.tnxg.koma.domain.weeks.weeksToString
@@ -35,12 +37,13 @@ internal fun WeekSelector(
     today: LocalDate, onPick: (Int) -> Unit, onDismiss: () -> Unit
 ) {
     val c = KomaTheme.colors
-    val total = snapshot.semester.totalWeeks.coerceAtLeast(1)
     val first = remember(startDate) { LocalDate.parse(startDate) }
-    val months = remember(first, total) {
-        val end = addDays(first, total * 7 - 1)
+    val weeks = remember(snapshot, startDate) { scheduleWeeks(snapshot, startDate) }
+    val months = remember(first, weeks) {
+        val start = addDays(first, (weeks.first - 1) * 7)
+        val end = addDays(first, weeks.last * 7 - 1)
         val out = mutableListOf<LocalDate>()
-        var month = LocalDate(first.year, first.month.number, 1)
+        var month = LocalDate(start.year, start.month.number, 1)
         while (month <= end) {
             out += month
             month = month.plus(DatePeriod(months = 1))
@@ -62,6 +65,7 @@ internal fun WeekSelector(
         }
         map
     }
+    val assessmentDates = remember(snapshot.assessments) { snapshot.assessments.orEmpty().map { it.date }.toSet() }
     val list = rememberLazyListState()
     fun monthIndex(date: LocalDate) =
         months.indexOfFirst { it.year == date.year && it.month.number == date.month.number }
@@ -79,7 +83,8 @@ internal fun WeekSelector(
         }
         LazyColumn(Modifier.fillMaxWidth().height(470.dp), state = list) {
             items(months, key = { "${it.year}-${it.month.number}" }) { month ->
-                MonthBlock(month, first, total, snapshot.semester.name, selectedWeek, today, counts, onPick)
+                MonthBlock(month, first, weeks, snapshot.semester.totalWeeks, snapshot.semester.name,
+                    selectedWeek, today, counts, assessmentDates, onPick)
             }
         }
     }
@@ -87,8 +92,9 @@ internal fun WeekSelector(
 
 @Composable
 private fun MonthBlock(
-    month: LocalDate, startDate: LocalDate, totalWeeks: Int, semester: String,
-    selectedWeek: Int, today: LocalDate, counts: Map<LocalDate, Int>, onPick: (Int) -> Unit
+    month: LocalDate, startDate: LocalDate, weeks: IntRange, totalWeeks: Int, semester: String,
+    selectedWeek: Int, today: LocalDate, counts: Map<LocalDate, Int>, assessmentDates: Set<LocalDate>,
+    onPick: (Int) -> Unit,
 ) {
     val c = KomaTheme.colors
     val next = month.plus(DatePeriod(months = 1))
@@ -101,11 +107,12 @@ private fun MonthBlock(
     }
     val firstWeek = weekIndex(startDate.toString(), month).coerceAtLeast(1)
     val lastWeek = weekIndex(startDate.toString(), addDays(month, length - 1)).coerceAtMost(totalWeeks)
+    val caption = if (firstWeek <= lastWeek) "$semester 第 $firstWeek–$lastWeek 周" else "$semester · 教学周外"
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Row(Modifier.padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
             KomaText("${month.month.number}月", size = 19, weight = FontWeight.ExtraBold, letterSpacing = -.4f)
             KomaText(
-                "$semester 第 $firstWeek–$lastWeek 周", Modifier.padding(start = 6.dp, bottom = 2.dp),
+                caption, Modifier.padding(start = 6.dp, bottom = 2.dp),
                 size = 11.5f, weight = FontWeight.SemiBold, color = c.ink4, maxLines = 1
             )
         }
@@ -131,14 +138,19 @@ private fun MonthBlock(
                         val n = counts[date] ?: 0
                         Column(
                             Modifier.weight(1f).height(42.dp)
-                                .dockPress { onPick(weekIndex(startDate.toString(), date).coerceIn(1, totalWeeks)) },
+                                .dockPress { onPick(weekIndex(startDate.toString(), date).coerceIn(weeks)) },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Box(Modifier.fillMaxWidth().weight(1f)) {
                                 KomaText(
                                     date.day.toString(), Modifier.align(Alignment.Center),
                                     size = 15, lineHeight = 1f, weight = FontWeight.Bold,
-                                    color = if (isToday || on) c.accent else if (n > 0) c.ink else c.ink5
+                                    color = when {
+                                        date in assessmentDates -> lerp(c.ink, c.danger, .64f)
+                                        isToday || on -> c.accent
+                                        n > 0 -> c.ink
+                                        else -> c.ink5
+                                    }
                                 )
                                 if (n > 0) {
                                     KomaText(

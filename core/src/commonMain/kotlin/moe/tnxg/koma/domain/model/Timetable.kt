@@ -39,6 +39,8 @@ data class TimetableSnapshot(
     val courses: List<Course>,
     val studentName: String? = null,
     val importedAt: String,
+    /** Null when not queried successfully, empty after a successful query with no dated results. */
+    val assessments: List<Assessment>? = null,
 )
 
 fun courseIdOf(name: String, teacher: String?, location: String?, weekday: Int, startPeriod: Int, endPeriod: Int): String =

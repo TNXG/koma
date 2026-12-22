@@ -15,7 +15,7 @@ internal fun displayWeekSchedule(snapshot: TimetableSnapshot, startDate: String,
     val active = rawActive.copy(days = rawActive.days.map { day ->
         day.copy(groups = day.groups.map { group -> group.copy(courses = group.courses.map { originalsById.getValue(it.id) }) })
     })
-    if (!showOtherWeeks) return active
+    if (!showOtherWeeks || active.week !in 1..snapshot.semester.totalWeeks) return active
     val inactive = snapshot.courses.filter { active.week !in it.weeks }
     if (inactive.isEmpty()) return active
     val originals = inactive.associateBy { it.id }

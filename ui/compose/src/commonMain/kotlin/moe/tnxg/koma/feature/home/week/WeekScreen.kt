@@ -24,7 +24,7 @@ import kotlinx.datetime.LocalDate
 import moe.tnxg.koma.domain.calendar.*
 import moe.tnxg.koma.domain.model.Course
 import moe.tnxg.koma.domain.model.TimetableSnapshot
-import moe.tnxg.koma.domain.week.buildWeekSchedule
+import moe.tnxg.koma.domain.timeline.scheduleWeeks
 import moe.tnxg.koma.feature.home.dock.dockPress
 import moe.tnxg.koma.ui.component.icon.KomaGlyph
 import moe.tnxg.koma.ui.component.icon.KomaIcon
@@ -44,15 +44,19 @@ internal fun WeekScreen(
     val c = KomaTheme.colors
     val prefs = LocalAppPreferences.current
     val backdrop = rememberLayerBackdrop { drawRect(c.bg); drawContent() }
-    val total = snapshot.semester.totalWeeks.coerceAtLeast(1)
-    val initial = weekIndex(startDate, selected).coerceIn(1, total)
-    val pager = rememberPagerState(initialPage = initial - 1, pageCount = { total })
-    val week = pager.settledPage + 1
+    val weeks = remember(snapshot, startDate) { scheduleWeeks(snapshot, startDate) }
+    val initial = weekIndex(startDate, selected).coerceIn(weeks)
+    val pager = rememberPagerState(initialPage = initial - weeks.first, pageCount = { weeks.last - weeks.first + 1 })
+    val week = pager.settledPage + weeks.first
     val scope = rememberCoroutineScope()
     val schedule = remember(snapshot, startDate, week, prefs.showOtherWeekCourses) {
         displayWeekSchedule(snapshot, startDate, week, prefs.showOtherWeekCourses)
     }
-    val count = remember(schedule, prefs.showWeekend) { schedule.days.take(if(prefs.showWeekend)7 else 5)
+    val assessmentCounts = remember(snapshot.assessments) { snapshot.assessments.orEmpty().groupingBy { it.date }.eachCount() }
+    fun showWeekend(dates: List<LocalDate>): Boolean =
+        prefs.showWeekend || dates.drop(5).any(assessmentCounts::containsKey)
+    val showWeekend = showWeekend(schedule.days.map { it.date })
+    val count = remember(schedule, showWeekend) { schedule.days.take(if(showWeekend)7 else 5)
         .sumOf { day -> day.groups.sumOf { group -> group.courses.count { moe.tnxg.koma.domain.model.courseHeldOnWeek(it, week) } } } }
     var selector by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<List<Course>>(emptyList()) }
@@ -69,7 +73,7 @@ internal fun WeekScreen(
     PlatformBackHandler(active, onToday)
     fun goTo(target: Int) {
         scope.launch {
-            val next=(target - 1).coerceIn(0, total - 1)
+            val next=target.coerceIn(weeks) - weeks.first
             if(prefs.reduceMotion) pager.scrollToPage(next) else pager.animateScrollToPage(next, animationSpec = tween(220))
         }
     }
@@ -80,25 +84,32 @@ internal fun WeekScreen(
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.dockPress { selector = !selector }.padding(vertical = 2.dp),
                     verticalAlignment = Alignment.Bottom) {
-                    KomaText("第 $week 周", size = 23, weight = FontWeight.ExtraBold, letterSpacing = -.6f)
+                    KomaText(if (week in 1..snapshot.semester.totalWeeks) "第 $week 周" else "考核安排",
+                        size = 23, weight = FontWeight.ExtraBold, letterSpacing = -.6f)
                     KomaIcon(KomaGlyph.Down, if (selector) "收起周次选择" else "选择周次",
                         Modifier.padding(start = 4.dp, bottom = 4.dp).size(14.dp)
                             .graphicsLayer { rotationZ = arrow }, c.ink4)
-                    KomaText("$count 节课", Modifier.padding(start = 7.dp, bottom = 3.dp),
+                    val exams = schedule.days.sumOf { assessmentCounts[it.date] ?: 0 }
+                    val summary = when {
+                        exams == 0 -> "$count 节课"
+                        count == 0 -> "$exams 场考核"
+                        else -> "$count 节课 · $exams 场考核"
+                    }
+                    KomaText(summary, Modifier.padding(start = 7.dp, bottom = 3.dp),
                         size = 10.5f, weight = FontWeight.Medium, color = c.ink4)
                 }
                 Spacer(Modifier.width(12.dp).weight(1f))
                 KomaText(snapshot.semester.name, size = 12.5f, weight = FontWeight.SemiBold, color = c.ink3, maxLines = 1)
             }
-            WeekDayHeader(schedule.days.take(if(prefs.showWeekend)7 else 5), schedule.days[selectedWeekday - 1].date, today, week,
-                { selector = true }, onDay)
+            WeekDayHeader(schedule.days.take(if(showWeekend)7 else 5), schedule.days[selectedWeekday - 1].date, today,
+                week.takeIf { it in 1..snapshot.semester.totalWeeks }, assessmentCounts, { selector = true }, onDay)
             Box(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()) {
                 HorizontalPager(pager, Modifier.fillMaxSize(), key = { it }) { page ->
-                    val data = remember(snapshot, startDate, page, prefs.showOtherWeekCourses) {
-                        displayWeekSchedule(snapshot, startDate, page + 1, prefs.showOtherWeekCourses)
+                    val data = remember(snapshot, startDate, page, weeks.first, prefs.showOtherWeekCourses) {
+                        displayWeekSchedule(snapshot, startDate, page + weeks.first, prefs.showOtherWeekCourses)
                     }
                     Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        WeekGrid(data, snapshot.timeGrid, today, minutes, Modifier.fillMaxSize()) { day, courses ->
+                        WeekGrid(data, snapshot.timeGrid, today, minutes, showWeekend(data.days.map { it.date }), Modifier.fillMaxSize()) { day, courses ->
                             pickedDate = day; picked = courses
                         }
                         if (data.days.all { it.groups.isEmpty() }) {
@@ -109,7 +120,7 @@ internal fun WeekScreen(
                 }
             }
         }
-        if (currentWeek in 1..total && week != currentWeek) {
+        if (currentWeek in weeks && week != currentWeek) {
             val shape = RoundedCornerShape(99.dp)
             Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp)
                 .shadow(14.dp, shape, ambientColor = c.accent.copy(alpha = .22f), spotColor = c.accent.copy(alpha = .28f))

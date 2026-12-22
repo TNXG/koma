@@ -34,7 +34,7 @@ internal fun HomeTimeline(blocks: List<TimelineBlock>, scroll: HomeScrollState,
                 is DayBlock -> 0; is FreeBlock -> 1; is WeekBlock -> 2
             } }) { _, block ->
             when (block) {
-                is WeekBlock -> WeekDivider(block.week)
+                is WeekBlock -> WeekDivider(if (block.teaching) "第 ${block.week} 周" else "教学周外")
                 is FreeBlock -> FreeDays(block)
                 is DayBlock -> {
                     val progress by remember(scroll, block.anchor) {
