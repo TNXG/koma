@@ -100,7 +100,7 @@ androidComponents {
             val abi = output.filters.firstOrNull {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
             }?.identifier ?: "universal"
-            output.outputFileName.set("koma-$komaVersionName-$abi.apk")
+            output.outputFileName.set("Koma-$komaVersionName-android-$abi.apk")
         }
     }
 }
